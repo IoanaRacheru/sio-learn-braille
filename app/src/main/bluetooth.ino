@@ -48,12 +48,9 @@ void bluetooth_number(unsigned long number) {
   bluetooth_print(digits);
 }
 
-void send_selected_dots() {
-  // Trimitem selectia curenta, in ordinea punctelor 1-6.
-  bluetooth_print("\r\nPuncte: ");
-  if (selected_dots == 0) bluetooth_tx('-');
-  for (byte dot = 0; dot < 6; dot++) {
-    if (selected_dots & (1U << dot)) bluetooth_tx('1' + dot);
-  }
+void send_screen(const char* first, const char* second) {
+  bluetooth_print(first);
+  bluetooth_print("\r\n");
+  bluetooth_print(second);
   bluetooth_print("\r\n");
 }

@@ -3,56 +3,83 @@ void setup_display() {
   Wire.setWireTimeout(25000, true);
   delay(500);
   Wire.beginTransmission(0x3C);
-  if (Wire.endTransmission() != 0) {
-    bluetooth_print("OLED unavailable\r\n");
-    return;
+  if (Wire.endTransmission() == 0) {
+    oled.setI2CAddress(0x3C << 1);
+    oled.begin();
+    oled.setFont(u8x8_font_chroma48medium8_r);
+    oled_ready = true;
+  } else {
+    Wire.beginTransmission(0x27);
+    if (Wire.endTransmission() == 0) {
+      lcd.init();
+      lcd.backlight();
+      lcd_ready = true;
+    } else {
+      bluetooth_print("Display unavailable\r\n");
+    }
   }
-  oled.setI2CAddress(0x3C << 1);
-  oled.begin();
-  oled.setFont(u8x8_font_chroma48medium8_r);
   Wire.setWireTimeout(25000, true);
-  oled_ready = true;
 }
 
-void show_dots() {
-  if (selected_dots == 0) {
-    oled.print('-');
-    return;
-  }
+void format_dots(byte mask, char* dots) {
+  if (!mask) *dots++ = '-';
   for (byte dot = 0; dot < 6; dot++) {
-    if (selected_dots & (1U << dot)) oled.print(dot + 1);
+    if (mask & (1U << dot)) *dots++ = '1' + dot;
+  }
+  *dots = '\0';
+}
+
+void display_line(byte row, const char* text) {
+  char line[17];
+  snprintf_P(line, sizeof(line), PSTR("%-16s"), text);
+  if (lcd_ready) {
+    lcd.setCursor(0, row);
+    lcd.print(line);
+  }
+  if (oled_ready) {
+    oled.setCursor(0, row * 2);
+    oled.print(line);
   }
 }
 
 void show_screen() {
-  if (!oled_ready) return;
-  oled.clearDisplay();
-  oled.setCursor(0, 0);
-  if (showing_result) {
-    if (answer_correct) oled.print("CORECT");
-    else oled.print("INCORECT");
-    oled.setCursor(0, 2);
-    oled.print("Litera: ");
-    oled.print(char('A' + target_letter));
-    oled.setCursor(0, 4);
-    oled.print("Timp: ");
-    oled.print(answer_time_ms / 1000);
-    oled.print('.');
-    oled.print((answer_time_ms % 1000) / 100);
-    oled.print(" s");
-    oled.setCursor(0, 6);
-    oled.print("OK: continua");
+  char first[17], second[17], dots[7];
+  format_dots(selected_dots, dots);
+  char letter = 'A' + target_letter;
+  const char* top = first;
+  if (in_menu) {
+    if (mode == testing) strcpy_P(first, PSTR("> Testare"));
+    else if (mode == learning) strcpy_P(first, PSTR("> Invatare"));
+    else strcpy_P(first, PSTR("> Scriere libera"));
+    strcpy_P(second, PSTR("Hold to select"));
+  } else if (mode == writing) {
+    if (sentence_length) top = sentence;
+    else strcpy_P(first, PSTR("Scriere libera"));
+    if (sentence_length == sizeof(sentence) - 1) strcpy_P(second, PSTR("Text plin"));
+    else if (invalid_input) snprintf_P(second, sizeof(second), PSTR("Invalid: %s"), dots);
+    else snprintf_P(second, sizeof(second), PSTR("Puncte: %s"), dots);
+  } else if (showing_result) {
+    snprintf_P(first, sizeof(first), PSTR("%s %c"), answer_correct ? "CORECT" : "INCORECT", letter);
+    if (mode == testing) {
+      snprintf_P(second, sizeof(second), PSTR("%lu.%lus OK:urm"), answer_time_ms / 1000,
+                 (answer_time_ms % 1000) / 100);
+    } else if (answer_correct) {
+      snprintf_P(second, sizeof(second), PSTR("Invatate: %d/26"), __builtin_popcountl(learned_letters));
+    } else strcpy_P(second, PSTR("Mai incearca"));
+    if (audio_failed) strcat_P(first, PSTR(" Aud?"));
   } else {
-    oled.print("TEST BRAILLE");
-    oled.setCursor(0, 2);
-    oled.print("Puncte: ");
-    show_dots();
-    oled.setCursor(0, 4);
-    oled.print("OK: confirma");
+    if (mode == testing) {
+      if (audio_failed) strcpy_P(first, PSTR("Audio? Alb:reia"));
+      else strcpy_P(first, PSTR("TEST OK:confirma"));
+    } else {
+      snprintf_P(first, sizeof(first), PSTR("Invata %c: %s"), letter, alphabet_dots[target_letter]);
+    }
+    snprintf_P(second, sizeof(second), PSTR("Puncte: %s"), dots);
   }
 
-  if (audio_failed) {
-    oled.setCursor(0, 7);
-    oled.print("Audio? MOD");
-  }
+  // Bluetooth gets the entire line, even when the display shows its tail.
+  size_t length = strlen(top);
+  display_line(0, length > 16 ? top + length - 16 : top);
+  display_line(1, second);
+  send_screen(top, second);
 }
